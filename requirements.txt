@@ -1,0 +1,5 @@
+# Desktop window: the JS UI in a native webview (WebView2 on Windows).
+# Without pywebview, `gui`/`window` fall back to Chrome/Edge/Chromium in --app
+# mode, and then to a normal browser tab. The API, harness and CLI need only
+# the Python standard library.
+pywebview>=5.0

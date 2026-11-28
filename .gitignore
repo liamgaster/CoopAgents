@@ -1,0 +1,29 @@
+# Build output: rebuilt by packaging\build-windows.bat, never committed.
+# (dist\build-info.json records which source an exe came from instead.)
+dist/
+build/
+build-setup/
+
+# Local state: settings, the agent registry with its API keys, task workspaces
+# and the SQLite store. Recreated on first run.
+data/
+.env
+.env.*
+!.env.example
+
+# Logs (the app's own log file and setup.log live in %LOCALAPPDATA% anyway)
+*.log
+logs/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors and OS clutter
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

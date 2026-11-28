@@ -1,0 +1,1 @@
+@echo off\r\ncd /d \"%~dp0\"\r\npython -m coopagents window\r\nif errorlevel 1 pause\r\n
