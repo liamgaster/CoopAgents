@@ -220,6 +220,47 @@ git push -u origin main
 The first push opens Git Credential Manager in a browser; nothing about your
 GitHub account is stored in the project.
 
+#### Signing `gh` in when it cannot open a browser
+
+`gh auth login --web` prints a one-time code and then tries to open
+github.com/login/device itself. Started from a script, a service or a
+windowless session, that browser step can hang: the prompt stops at *Press
+Enter to open … in your browser*, the code is never entered, and
+`gh auth status` still says *not logged into any GitHub hosts* - nothing was
+stored and no `hosts.yml` exists.
+
+Do the browser part yourself instead:
+
+1. Run `gh auth login --hostname github.com --git-protocol https --web`.
+2. Take the `one-time code` it prints (it is also put on the clipboard) and
+   open <https://github.com/login/device> in any browser.
+3. Paste the code, **Continue**, **Authorize GitHub CLI**.
+
+The waiting `gh` polls in the background and stores the token as soon as you
+authorize; `gh auth status` then names the account. To skip the browser launch
+entirely - a script, or a session with no desktop - feed it a newline and point
+`GH_BROWSER` at something that exits at once:
+
+```bash
+printf '\n' | GH_BROWSER=echo gh auth login --hostname github.com --git-protocol https --web
+```
+
+That prints the code and the URL and goes straight to polling. A code expires
+after about 15 minutes; the next run issues a fresh one.
+
+If the device page cannot be used at all, sign in from a token file, which
+keeps the value out of the terminal and out of this README:
+
+```bat
+gh auth login --with-token < gh-token.txt
+del gh-token.txt
+```
+
+A fine-grained token needs *Contents: read and write* for the push and
+*Administration: read and write* for `gh repo create`; a classic token needs the
+`repo` scope. Keep the file outside this folder (`.gitignore` does not cover
+it) and delete it once `gh auth status` shows the account.
+
 `dist\`, `build\`, `data\` and any `.env` are build output and settings, not
 source, so they are not committed (`dist\build-info.json` records which source
 an exe came from). Then tag the version and attach the setup:
