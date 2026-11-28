@@ -29,6 +29,11 @@ def latest(**overrides) -> dict:
 
 
 class RepoTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"COOPAGENTS_UPDATE_REPO": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_a_slug_or_a_github_url_names_the_repository(self):
         self.assertEqual(update.repo_slug("example/CoopAgents"), "example/CoopAgents")
         self.assertEqual(
@@ -125,6 +130,16 @@ class CheckTest(unittest.TestCase):
             update.check(self.data, current="0.1.0", repo="example/CoopAgents")
             update.check(self.data, current="0.2.0", repo="example/CoopAgents")
         self.assertEqual(fetch.call_count, 2)
+
+    def test_an_empty_argument_falls_back_to_the_setting(self):
+        with mock.patch.dict(os.environ,
+                             {"COOPAGENTS_UPDATE_REPO": "me/CoopAgents"}):
+            with mock.patch.object(update, "fetch_latest",
+                                   return_value=latest()) as fetch:
+                result = update.check(self.data, current="0.1.0", repo="")
+        fetch.assert_called_once()
+        self.assertEqual(result["repo"], "me/CoopAgents")
+        self.assertEqual(result["status"], "update")
 
     def test_no_repository_is_reported_not_guessed(self):
         with mock.patch.object(update, "fetch_latest") as fetch:

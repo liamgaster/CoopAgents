@@ -53,9 +53,14 @@ class UpdateError(Exception):
 
 
 def repo_slug(value: str | None = None) -> str:
-    """``owner/name`` for the checker, or "" when nobody named a repository."""
-    text = (value if value is not None
-            else os.environ.get("COOPAGENTS_UPDATE_REPO", "")).strip()
+    """``owner/name`` for the checker, or "" when nobody named a repository.
+
+    An empty value is not a request for "no repository": callers pass "" when
+    they have no opinion, so the environment still decides.
+    """
+    text = str(value or "").strip()
+    if not text:
+        text = os.environ.get("COOPAGENTS_UPDATE_REPO", "").strip()
     for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
         if text.lower().startswith(prefix):
             text = text[len(prefix):]
