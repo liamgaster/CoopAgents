@@ -32,7 +32,10 @@ SETUP_EXE = "CoopAgents-Setup.exe"
 INFO_NAME = "build-info.json"
 
 # Everything whose bytes decide what the exes contain. A spec change is a build
-# change, and a requirements change can be a dependency change.
+# change, and a requirements change can be a dependency change. release.py is
+# left out: it publishes a build but is not part of one, so fixing the gate must
+# not make a finished build look stale.
+IGNORED_FILES = {"packaging/release.py"}
 SOURCE_GROUPS = (
     ("coopagents",),
     ("packaging",),
@@ -56,6 +59,8 @@ def _walk(name: str) -> list[Path]:
         if IGNORED_PARTS.intersection(item.parts):
             continue
         if item.suffix in IGNORED_SUFFIXES:
+            continue
+        if item.relative_to(ROOT).as_posix() in IGNORED_FILES:
             continue
         found.append(item)
     return found

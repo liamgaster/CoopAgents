@@ -188,20 +188,27 @@ with your registry, API keys and task workspaces is never touched.
 
 ## Updates
 
-The app installs nothing behind your back: a new release is installed by running
-its setup, as before. What the app can do is say that one exists.
-`COOPAGENTS_UPDATE_REPO=owner/name` (a github.com URL works too) names the
-repository to ask; it can live in the `.env` beside the installed exe, which an
-update carries over. Once named, the app asks GitHub Releases at most once a
-day, caches the answer in `%LOCALAPPDATA%\CoopAgents\update-check.json`, and the
-window shows one line — `CoopAgents 0.2.0 is available.` with a link to that
-release page. `GET /v1/update` returns the same record to any client. Without
-the setting the check reports `unconfigured` and does nothing: it will not look
-at a repository nobody chose.
+The app knows its own release page, so a fresh install checks without any
+setting. `COOPAGENTS_UPDATE_REPO=owner/name` (a github.com URL works too)
+points the checker somewhere else, and can live in the `.env` beside the
+installed exe, which an update carries over; `COOPAGENTS_UPDATE_REPO=none`
+turns the check off. Once a day the app asks GitHub Releases, caches the answer
+in `%LOCALAPPDATA%\CoopAgents\update-check.json`, and the window shows one line
+— `CoopAgents 0.2.0 is available.` with a link to that release page and an
+**Install now** button. `GET /v1/update` returns the same record to any client
+and never fetches anything itself.
+
+Installing stays deliberate. **Install now** downloads `CoopAgents-Setup.exe`
+to `%TEMP%\CoopAgents-update`, checks its size and the sha256 GitHub publishes
+for that asset, and opens the setup; close CoopAgents and the setup swaps the
+folder, keeping the previous version so `--rollback` works, and putting it back
+if the swap fails. A download that does not match the published checksum is
+deleted instead of run.
 
 ```bat
 python -m coopagents update                      :: the cached answer, or a fresh one
 python -m coopagents update --force              :: ask GitHub now
+python -m coopagents update --install            :: download, verify and open the setup
 python -m coopagents update --repo me/CoopAgents
 ```
 
@@ -263,21 +270,49 @@ it) and delete it once `gh auth status` shows the account.
 
 `dist\`, `build\`, `data\` and any `.env` are build output and settings, not
 source, so they are not committed (`dist\build-info.json` records which source
-an exe came from). Then tag the version and attach the setup:
+an exe came from).
+
+Version, tag and asset are checked together, so a release cannot point at a
+build that no longer matches its source:
 
 ```bat
 git tag v0.1.0
 git push origin v0.1.0
+python packaging\build_stamp.py check           :: is dist built from this source?
+python packaging\release.py check               :: every gate, without uploading
+python packaging\release.py publish --tag v0.1.0
 ```
 
-Create the release from that tag and upload `dist\CoopAgents-Setup.exe` as its
-asset. The checker reads `/releases/latest`, so the newest published, non-draft
-release is the one offered, and the version comes from the tag (`v0.2.0`).
-Point an install at the repository once and it keeps checking:
+Create the release from that tag first (`gh release create v0.1.0 --title …`);
+`publish` uploads the setup and then refuses to report success unless the
+sha256 GitHub computed matches the local file and `/releases/latest` names that
+tag. Before uploading it refuses unless the stamp is current, the setup still
+matches the sha256 the build recorded, the tag names the build's version, points
+at `HEAD` and is pushed, the release is published rather than a draft, and the
+build is signed. `--allow-unsigned` is the explicit way past that last gate
+until a certificate exists.
 
-```bat
-echo COOPAGENTS_UPDATE_REPO=<you>/CoopAgents>> "%LOCALAPPDATA%\Programs\CoopAgents\.env"
-```
+The checker reads `/releases/latest`, so the newest published, non-draft release
+is the one offered, and the version comes from the tag (`v0.2.0`).
+`.github/workflows/tests.yml` runs the suite on Windows for every push and pull
+request, and refuses a tag whose name is not `VERSION`.
+
+### Signing the build
+
+A certificate turns "Windows does not recognise this app" into a publisher name
+in SmartScreen and UAC, and lets an install prove an update came from the same
+publisher. Buy a code-signing certificate (OV removes the warning; EV builds
+SmartScreen reputation faster), then either set `COOPAGENTS_SIGN_PFX` (+ 
+`COOPAGENTS_SIGN_PASSWORD`) to a `.pfx` file, or install the certificate and set
+`COOPAGENTS_SIGN_THUMBPRINT`, and run `packaging\build-windows.bat`. Every exe
+is signed before hashes are recorded; a signing or verification failure fails
+the build, and the publisher lands in `build-info.json`.
+
+Once a release records a publisher, the setup refuses an unsigned or
+differently-signed copy by itself — no flag needed — so a swapped download
+cannot pass as that release. `--require-signature` still forces the check for
+builds that do not record one. Keep the certificate and its password outside
+this folder; `.gitignore` does not cover a key file.
 
 ### Diagnostics
 
@@ -297,6 +332,15 @@ python -m coopagents doctor --log-lines 200
 
 `--bundle` writes `%LOCALAPPDATA%\CoopAgents\diagnostics-<timestamp>.zip` with
 the report and a redacted copy of the log.
+
+### Secrets at rest
+
+Provider keys, agent and operator API keys, and connection tokens are written
+to `registry.json` and `connections.json` as `dpapi:v1:` envelopes, encrypted
+with Windows DPAPI under the current user, so another account or a copy of the
+file taken elsewhere cannot read them. Plain-text values from older versions
+are still read, and are sealed on the next load. Only Windows has DPAPI;
+elsewhere the values stay as they are.
 
 ## Past tasks
 

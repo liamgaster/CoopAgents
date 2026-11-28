@@ -9,21 +9,24 @@ it can do is say that a newer build exists. This module:
   than ``0.9.0``;
 * keeps the answer in ``<data dir>/update-check.json`` and asks GitHub at most
   once per ``CHECK_INTERVAL``, so opening the window forty times is one request;
-* never downloads or runs anything. An available update is a sentence in the
-  UI and a link to the release page; installing it stays a deliberate act.
+* never installs anything by itself. The setup is only downloaded when the
+  user asks for it, is checked against the size and sha256 GitHub publishes
+  for that asset, and is then opened for the person to finish.
 
-The repository is not guessed: ``COOPAGENTS_UPDATE_REPO`` (``owner/name``, or
-a github.com URL) names it, and can also live in the app's own ``.env``, which
-the installer carries across updates. Without it the check reports
-``unconfigured`` and does nothing - it will not look at a repository nobody
-chose.
+The repository is the app's own (``config.UPDATE_REPO``), so a fresh install
+knows where to look. ``COOPAGENTS_UPDATE_REPO`` (``owner/name``, or a github.com
+URL), in the environment or in the app's own ``.env``, overrides it; the value
+``none`` turns the check off, which reports ``unconfigured``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -31,7 +34,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .config import VERSION
+from .config import UPDATE_REPO, VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +42,13 @@ CACHE_NAME = "update-check.json"
 CHECK_INTERVAL = 24 * 60 * 60  # seconds between two looks at GitHub
 TIMEOUT = 6.0
 API = "https://api.github.com/repos/{repo}/releases/latest"
+SETUP_NAME = "CoopAgents-Setup.exe"
+DOWNLOAD_TIMEOUT = 180.0
 MAX_NOTES = 800
+
+# The app's own repository, used when nothing else names one. Tests and forks
+# replace it; COOPAGENTS_UPDATE_REPO still wins.
+DEFAULT_REPO = UPDATE_REPO
 
 _RUNNING = threading.Lock()
 
@@ -53,14 +62,17 @@ class UpdateError(Exception):
 
 
 def repo_slug(value: str | None = None) -> str:
-    """``owner/name`` for the checker, or "" when nobody named a repository.
+    """``owner/name`` for the checker, or "" when the check is turned off.
 
     An empty value is not a request for "no repository": callers pass "" when
-    they have no opinion, so the environment still decides.
+    they have no opinion, so the environment decides and then the app's own
+    repository does. ``COOPAGENTS_UPDATE_REPO=none`` is how a user opts out.
     """
     text = str(value or "").strip()
     if not text:
         text = os.environ.get("COOPAGENTS_UPDATE_REPO", "").strip()
+    if not text:
+        text = str(DEFAULT_REPO or "").strip()
     for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
         if text.lower().startswith(prefix):
             text = text[len(prefix):]
@@ -128,8 +140,29 @@ def _notes(text) -> str:
     return body
 
 
+def _setup_asset(payload: dict) -> dict:
+    """The release's setup, with the checksum GitHub computed for it."""
+    for asset in payload.get("assets") or []:
+        if not isinstance(asset, dict):
+            continue
+        if str(asset.get("name") or "") != SETUP_NAME:
+            continue
+        if str(asset.get("state") or "uploaded") != "uploaded":
+            continue
+        url = str(asset.get("browser_download_url") or "")
+        if not url.startswith("https://github.com/"):
+            return {}
+        return {
+            "name": SETUP_NAME,
+            "url": url,
+            "size": int(asset.get("size") or 0),
+            "digest": str(asset.get("digest") or "").strip().lower(),
+        }
+    return {}
+
+
 def fetch_latest(repo: str, timeout: float = TIMEOUT) -> dict:
-    """The newest published release: version, page URL, notes, date."""
+    """The newest published release: version, page URL, notes, date, setup."""
     payload = _get_json(API.format(repo=repo), timeout)
     tag = str(payload.get("tag_name") or payload.get("name") or "").strip()
     if not tag:
@@ -143,6 +176,7 @@ def fetch_latest(repo: str, timeout: float = TIMEOUT) -> dict:
         "url": url,
         "notes": _notes(payload.get("body")),
         "published_at": str(payload.get("published_at") or ""),
+        "asset": _setup_asset(payload),
     }
 
 
@@ -237,6 +271,7 @@ def check(
         "url": latest["url"],
         "notes": latest["notes"],
         "published_at": latest["published_at"],
+        "asset": latest.get("asset") or {},
         "repo": slug,
         "checked_at": utc_now(),
     }
@@ -247,6 +282,95 @@ def check(
     else:
         logger.info("running the newest version (%s)", current)
     return result
+
+
+# ------------------------------------------------------------------ install
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(
+    result: dict,
+    dest_dir=None,
+    timeout: float = DOWNLOAD_TIMEOUT,
+) -> Path:
+    """Fetch the release's setup and prove it is the published one.
+
+    The size and the sha256 come from the release API, not from the download,
+    so a truncated file or a swapped asset is refused. Nothing is run here:
+    the file is returned for the caller (or the person) to start.
+    """
+    asset = result.get("asset") or {}
+    url = str(asset.get("url") or "")
+    digest = str(asset.get("digest") or "").lower()
+    if not url:
+        raise UpdateError(f"the release has no {SETUP_NAME} attached")
+    if not digest.startswith("sha256:"):
+        raise UpdateError("the release publishes no sha256 for its setup")
+    folder = Path(dest_dir) if dest_dir else Path(tempfile.gettempdir()) / "CoopAgents-update"
+    folder.mkdir(parents=True, exist_ok=True)
+    version = str(result.get("latest") or "new")
+    target = folder / f"CoopAgents-Setup-{version}.exe"
+    partial = target.with_suffix(".part")
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": f"CoopAgents/{VERSION}",
+        },
+    )
+    size = 0
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response, \
+                partial.open("wb") as handle:
+            for chunk in iter(lambda: response.read(1 << 20), b""):
+                handle.write(chunk)
+                size += len(chunk)
+    except (urllib.error.URLError, OSError) as exc:
+        partial.unlink(missing_ok=True)
+        reason = getattr(exc, "reason", exc)
+        raise UpdateError(f"could not download the setup: {reason}") from exc
+    actual = _sha256_file(partial)
+    expected = digest[len("sha256:"):]
+    if actual != expected:
+        partial.unlink(missing_ok=True)
+        raise UpdateError(
+            "the downloaded setup does not match the checksum the release "
+            f"publishes ({actual[:12]} != {expected[:12]})"
+        )
+    if asset.get("size") and size != int(asset["size"]):
+        partial.unlink(missing_ok=True)
+        raise UpdateError(
+            f"the downloaded setup is {size} bytes, but the release says "
+            f"{asset['size']}"
+        )
+    os.replace(partial, target)
+    logger.info("downloaded %s to %s", version, target)
+    return target
+
+
+def install(
+    result: dict,
+    dest_dir=None,
+    timeout: float = DOWNLOAD_TIMEOUT,
+    launcher=None,
+) -> Path:
+    """Download and verify the setup, then open it.
+
+    The setup replaces a folder, so it cannot run while the app holds its exe
+    open: it is opened here and the person closes CoopAgents to let it finish.
+    The setup keeps the previous version (``--rollback``) and puts the old
+    folder back if the swap fails.
+    """
+    if os.name != "nt":
+        raise UpdateError("the CoopAgents setup can only run on Windows")
+    setup = download(result, dest_dir=dest_dir, timeout=timeout)
+    (launcher or subprocess.Popen)([str(setup)])
+    return setup
 
 
 def background_check(data_dir, current: str = "", repo: str = "") -> None:

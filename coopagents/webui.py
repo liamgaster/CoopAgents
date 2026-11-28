@@ -601,6 +601,27 @@ async function loadUpdate() {
       link.textContent = "Open the release page";
       node.append(link);
     }
+    if (info.asset && info.asset.url) {
+      const install = document.createElement("button");
+      install.type = "button";
+      install.className = "primary";
+      install.textContent = "Install now";
+      install.addEventListener("click", async () => {
+        install.disabled = true;
+        install.textContent = "Downloading…";
+        try {
+          const done = await api("/v1/update/install", { method: "POST" });
+          node.replaceChildren(document.createTextNode(
+            done.message || "The setup is open. Close CoopAgents to finish the update.",
+          ));
+        } catch (error) {
+          install.disabled = false;
+          install.textContent = "Install now";
+          node.append(document.createTextNode(" " + error.message));
+        }
+      });
+      node.append(install);
+    }
     node.hidden = false;
   } catch (error) {
     node.hidden = true;

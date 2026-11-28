@@ -93,6 +93,25 @@ class RegistrySecretTest(unittest.TestCase):
         self.assertEqual(Registry(self.path).get_agent("builder").provider_key, "sk-legacy")
 
 
+    @requires_dpapi
+    def test_an_older_plain_text_registry_is_sealed_on_the_next_load(self):
+        self.registry.update_agent("builder", provider_key="sk-legacy")
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        for agent in data["agents"]:
+            if agent["id"] == "builder":
+                agent["provider_key"] = "sk-legacy"
+            agent["access_key"] = "plain-agent-key"
+        data["clients"][0]["access_key"] = "plain-operator-key"
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+
+        reloaded = Registry(self.path)
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("sk-legacy", raw)
+        self.assertNotIn("plain-agent-key", raw)
+        self.assertNotIn("plain-operator-key", raw)
+        self.assertEqual(reloaded.get_agent("builder").provider_key, "sk-legacy")
+
+
 class ConnectionSecretTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

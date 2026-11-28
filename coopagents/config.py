@@ -13,10 +13,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .secrets import protect, unprotect
+from .secrets import PREFIX as SEALED_PREFIX, available as seal_available, protect, unprotect
 
 APP_NAME = "coopagents"
 VERSION = "0.1.0"
+
+# The release page the app checks for updates at. A fresh install therefore
+# knows where to look; COOPAGENTS_UPDATE_REPO (environment or the app's .env)
+# overrides it, and "none" turns the check off.
+UPDATE_REPO = "liamgaster/CoopAgents"
 
 ROLES = ("planner", "researcher", "builder", "critic")
 PROVIDERS = (
@@ -289,8 +294,30 @@ class Registry:
                     "access_key": new_key("sk-cl"),
                 }
                 changed = True
-            if changed:
+            if changed or self._reseal_needed(data):
                 self.save()
+
+    @staticmethod
+    def _reseal_needed(data: dict) -> bool:
+        """True when an older registry still has a readable secret in it.
+
+        Registry files written before DPAPI support hold plain-text keys. They
+        are read either way; one save puts them behind the current user again,
+        so the migration does not wait for the next key change.
+        """
+        if not seal_available():
+            return False
+        values: list[str] = []
+        agents = data.get("agents") if isinstance(data.get("agents"), list) else []
+        clients = data.get("clients") if isinstance(data.get("clients"), list) else []
+        for item in agents:
+            if isinstance(item, dict):
+                values += [str(item.get("access_key") or ""),
+                           str(item.get("provider_key") or "")]
+        for item in clients:
+            if isinstance(item, dict):
+                values.append(str(item.get("access_key") or ""))
+        return any(value and not value.startswith(SEALED_PREFIX) for value in values)
 
     def save(self) -> None:
         with self._lock:

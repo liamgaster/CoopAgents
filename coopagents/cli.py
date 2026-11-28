@@ -437,13 +437,22 @@ def cmd_update(args) -> int:
         if result.get("notes"):
             print()
             print(result["notes"])
+        if getattr(args, "install", False):
+            try:
+                setup = update.install(result)
+            except update.UpdateError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print()
+            print(f"setup saved to {setup}")
+            print("close CoopAgents, then finish the install in the setup window")
         return 0
     if status == "current":
         print(f"up to date: {result.get('current')} is the newest release")
         return 0
     if status == "unconfigured":
-        print("no update repository is configured; "
-              "set COOPAGENTS_UPDATE_REPO=owner/name")
+        print("the update check is turned off; "
+              "unset COOPAGENTS_UPDATE_REPO=none to turn it back on")
         return 2
     print(f"could not check for updates: {result.get('error') or 'unknown error'}",
           file=sys.stderr)
@@ -557,9 +566,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     update = sub.add_parser("update", help="check GitHub for a newer release")
     update.add_argument("--repo", default="",
-                        help="owner/name to check (default: COOPAGENTS_UPDATE_REPO)")
+                        help="owner/name to check (default: the app's own release page)")
     update.add_argument("--force", action="store_true",
                         help="ask GitHub even if it was checked today")
+    update.add_argument("--install", action="store_true",
+                        help="download the newer setup, verify it and open it")
     update.set_defaults(func=cmd_update)
 
     attach = sub.add_parser(

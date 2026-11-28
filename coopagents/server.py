@@ -28,7 +28,7 @@ from .harness import Cancelled, Orchestrator
 from .project import ProjectError, prepare_project
 from .providers import models_for, provider_for
 from .store import Store
-from .update import cached as cached_update
+from .update import UpdateError, cached as cached_update, install as install_update
 from .webui import PAGE as WEB_UI_PAGE
 
 TERMINAL = {"done", "failed", "cancelled", "no_consensus", "rejected"}
@@ -573,6 +573,7 @@ class Handler(BaseHTTPRequestHandler):
         ("GET", r"/health", "h_health"),
         ("GET", r"/v1/whoami", "h_whoami"),
         ("GET", r"/v1/update", "h_update"),
+        ("POST", r"/v1/update/install", "h_update_install"),
         ("GET", r"/v1/agents", "h_agents_list"),
         ("POST", r"/v1/agents", "h_agents_create"),
         ("POST", r"/v1/agents/test", "h_agents_test"),
@@ -795,6 +796,28 @@ class Handler(BaseHTTPRequestHandler):
         """The last update check, if one has run; this route never fetches."""
         self._principal(rt)
         return 200, {"update": cached_update(rt.registry.path.parent)}
+
+    def h_update_install(self, rt, params, body, query):
+        """Download the newer release's setup, verify it and open it.
+
+        Installing while the app runs cannot work - Windows keeps the exe
+        locked - so this opens the setup and the person closes the window; the
+        setup then swaps the folder, keeps the previous version and carries
+        the .env over.
+        """
+        self._need(self._principal(rt), "client")
+        result = cached_update(rt.registry.path.parent)
+        if result.get("status") != "update":
+            raise ApiError(409, "no_update", "there is no newer release to install")
+        try:
+            setup = install_update(result)
+        except UpdateError as exc:
+            raise ApiError(502, "update_failed", str(exc))
+        return 200, {
+            "setup": str(setup),
+            "launched": True,
+            "message": "The setup is open. Close CoopAgents to finish the update.",
+        }
 
     def h_agents_list(self, rt, params, body, query):
         self._principal(rt)

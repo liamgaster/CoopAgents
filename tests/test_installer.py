@@ -208,6 +208,21 @@ class UpgradeTest(unittest.TestCase):
         self.assertFalse(check["ok"])
         self.assertIn("different publisher", " ".join(check["problems"]))
 
+    def test_a_release_that_records_a_publisher_must_be_signed(self):
+        (self.bundle / installer.INFO_NAME).write_text(json.dumps({
+            "version": "0.2.0",
+            "signing": {"status": "signed", "thumbprint": "ABCDEF",
+                        "signer": "CN=CoopAgents"},
+        }), encoding="utf-8")
+        unsigned = lambda paths: {
+            p.name: {"status": "NotSigned", "signer": "", "thumbprint": ""}
+            for p in paths
+        }
+        with mock.patch.object(installer, "_signature_states", unsigned):
+            check = installer.verify_bundle(self.bundle)
+        self.assertFalse(check["ok"])
+        self.assertIn("records a publisher", " ".join(check["problems"]))
+
     def test_the_recorded_publisher_is_accepted(self):
         (self.bundle / installer.INFO_NAME).write_text(json.dumps({
             "version": "0.2.0",

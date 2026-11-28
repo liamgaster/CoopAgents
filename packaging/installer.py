@@ -237,8 +237,9 @@ def verify_bundle(source: Path, require_signature: bool | None = None) -> dict:
     Two independent questions: do the bytes still match the hashes recorded
     when the build finished, and is the signature real and from the publisher
     that build recorded. A wrong hash is always fatal - the package is not the
-    one that was built - while an unsigned build only fails when a signature is
-    required, because that is how every release shipped before signing.
+    one that was built. An unsigned build fails when a signature is required,
+    and also when the build itself records a publisher: a release that says it
+    was signed must not be accepted unsigned.
     """
     source = Path(source)
     info = read_build_info(source)
@@ -294,14 +295,20 @@ def verify_bundle(source: Path, require_signature: bool | None = None) -> dict:
         else:
             problems.append(f"{path.name}: Windows reports its signature as {status}")
 
-    if _require_signature(require_signature):
+    if _require_signature(require_signature) or str(signing.get("status") or "") == "signed":
         if not states:
             problems.append("a signature is required but could not be checked here")
         elif unsigned:
-            problems.append(
-                "this build is not signed (" + ", ".join(unsigned)
-                + ") and a signature is required"
-            )
+            if _require_signature(require_signature):
+                problems.append(
+                    "this build is not signed (" + ", ".join(unsigned)
+                    + ") and a signature is required"
+                )
+            else:
+                problems.append(
+                    "this build is not signed (" + ", ".join(unsigned)
+                    + ") but the release records a publisher, so it must be signed"
+                )
 
     return {
         "ok": not problems,

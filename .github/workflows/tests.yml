@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: install the window dependency
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: compile every module
+        run: python -m compileall -q coopagents packaging
+      - name: tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: the tag names the version in config.py
+        if: startsWith(github.ref, 'refs/tags/')
+        run: >-
+          python -c "import os; from coopagents.config import VERSION; tag=os.environ['GITHUB_REF_NAME']; assert tag.lstrip('vV') == VERSION, f'{tag} != {VERSION}'"
